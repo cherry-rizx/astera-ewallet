@@ -296,15 +296,13 @@ class MainViewModel(
     selectedBankIds: List<String>,
     splitPreview: List<SplitDetailItem>,
   ) {
-    val budget = (budgetState.value as? UiState.Success)?.data
-    val overBudget =
-      budget != null && budget.monthlyLimit > 0L && (budget.spentThisMonth + amount > budget.monthlyLimit)
+    // Top up bukan pengeluaran, jadi tidak pernah dianggap melebihi anggaran.
     _pendingOperation.value =
       PendingOperation.TopUp(
         amount = amount,
         selectedBankIds = selectedBankIds,
         splitPreview = splitPreview,
-        outOfBudget = overBudget,
+        outOfBudget = false,
       )
     _pinState.value = PinSubmissionState.Idle
   }

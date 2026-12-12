@@ -138,10 +138,8 @@ class TransactionService(private val db: FirebaseFirestore) {
     }
 
     val userRef = db.collection("users").document(uid)
-    val budgetRef = db.collection("budgets").document(uid)
     val txRef = db.collection("transactions").document()
     val bankRefs = selectedBankIds.map { db.collection("bank_accounts").document(it) }
-    val monthKeyNow = currentMonthKey()
 
     return try {
       val computedSplit =
@@ -173,12 +171,8 @@ class TransactionService(private val db: FirebaseFirestore) {
             }
             val splitDetails = (splitResult as ServiceResult.Success).data
 
-            val budgetSnap = transaction.get(budgetRef)
-            val prevMonth = budgetSnap.getString("monthKey") ?: ""
-            val prevSpent = if (prevMonth == monthKeyNow) (budgetSnap.getLong("spentThisMonth") ?: 0L) else 0L
-            val monthlyLimit = budgetSnap.getLong("monthlyLimit") ?: AuthService.DEFAULT_MONTHLY_LIMIT
-
-            // All writes after reads
+            // All writes after reads. Top up bukan pengeluaran (saldo pindah dari bank sendiri),
+            // jadi tidak menambah pemakaian anggaran bulanan.
             splitDetails.forEach { detail ->
               val bank = liveBanks.first { it.id == detail.bankId }
               val bankRef = db.collection("bank_accounts").document(detail.bankId)
@@ -195,28 +189,6 @@ class TransactionService(private val db: FirebaseFirestore) {
               userRef,
               mapOf("balance" to currentBalance + amount, "lastTransactionId" to txRef.id),
             )
-
-            if (budgetSnap.exists()) {
-              transaction.update(
-                budgetRef,
-                mapOf(
-                  "monthKey" to monthKeyNow,
-                  "spentThisMonth" to prevSpent + amount,
-                  "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-              )
-            } else {
-              transaction.set(
-                budgetRef,
-                mapOf(
-                  "uid" to uid,
-                  "monthlyLimit" to monthlyLimit,
-                  "monthKey" to monthKeyNow,
-                  "spentThisMonth" to amount,
-                  "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-              )
-            }
 
             val splitMaps =
               splitDetails.map { item ->
