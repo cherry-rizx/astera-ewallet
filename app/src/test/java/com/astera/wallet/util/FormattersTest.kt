@@ -5,6 +5,13 @@ import org.junit.Test
 
 class FormattersTest {
   @Test
+  fun formatSignedRupiah_putsSignBeforeRp() {
+    org.junit.Assert.assertEquals("+Rp 50.000", formatSignedRupiah(50_000L))
+    org.junit.Assert.assertEquals("-Rp 169.000", formatSignedRupiah(-169_000L))
+    org.junit.Assert.assertEquals("Rp 0", formatSignedRupiah(0L))
+  }
+
+  @Test
   fun maskedWalletNumber_showsLastFourDigits() {
     assertEquals("•••• 4821", maskedWalletNumber("5839 2071 4821"))
     assertEquals("•••• ----", maskedWalletNumber(null))

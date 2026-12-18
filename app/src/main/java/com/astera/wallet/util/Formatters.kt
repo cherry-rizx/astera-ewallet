@@ -15,6 +15,14 @@ fun formatRupiah(amount: Long): String {
   return "Rp ${formatter.format(amount)}"
 }
 
+/** Rupiah dengan tanda di depan: "+Rp 50.000", "-Rp 169.000", atau "Rp 0". */
+fun formatSignedRupiah(amount: Long): String =
+  when {
+    amount > 0L -> "+" + formatRupiah(amount)
+    amount < 0L -> "-" + formatRupiah(-amount)
+    else -> formatRupiah(0L)
+  }
+
 fun currentMonthKey(date: Date = Date()): String {
   val fmt = SimpleDateFormat("yyyy-MM", Locale.US)
   fmt.timeZone = TimeZone.getTimeZone("Asia/Jakarta")

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.InsertChart
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material3.HorizontalDivider
@@ -54,12 +55,14 @@ import com.astera.wallet.util.currentCashflow
 import com.astera.wallet.util.currentMonthKey
 import com.astera.wallet.util.estimateSavingsTarget
 import com.astera.wallet.util.formatRupiah
+import com.astera.wallet.util.formatSignedRupiah
 import com.astera.wallet.util.longMonthLabel
 import com.astera.wallet.util.parseRupiahInput
 import com.astera.wallet.util.sanitizeAmountInput
 import com.astera.wallet.util.topRecipients
 import com.astera.wallet.util.writeCashflowPdf
 import com.astera.wallet.util.writeCashflowXlsx
+import com.astera.wallet.util.writeExpensePptx
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -91,7 +94,7 @@ fun AssistantFeaturesScreen(
     FeatureRow(Icons.Rounded.PieChart, "Kategori pengeluaran", "Cari pos dengan pengeluaran terbesar", onCategories)
     FeatureRow(Icons.Rounded.TrackChanges, "Target tabungan", "Lihat estimasi waktumu menabung", onSavings)
     SectionTitle("Dengan Astera Plus")
-    FeatureRow(Icons.Rounded.Description, "Ekspor laporan", "Excel dengan rincian atau PDF siap baca", plus(onExport), locked = !isPlus, iconTint = AsteraAmber)
+    FeatureRow(Icons.Rounded.Description, "Ekspor laporan", "Excel, PDF, atau PowerPoint siap presentasi", plus(onExport), locked = !isPlus, iconTint = AsteraAmber)
     FeatureRow(Icons.AutoMirrored.Rounded.CompareArrows, "Bandingkan dua bulan", "Lacak perubahan belanja per kategori", plus(onCompare), locked = !isPlus, iconTint = AsteraAmber)
     FeatureRow(Icons.Rounded.Receipt, "Jatah sampai gajian", "Simulasikan jatah belanja per hari", plus(onPayday), locked = !isPlus, iconTint = AsteraAmber)
     FeatureRow(Icons.Rounded.Shield, "Batas pengeluaran", "Atur batas harian atau mingguan", plus(onLimits), locked = !isPlus, iconTint = AsteraAmber)
@@ -120,7 +123,7 @@ fun CashflowScreen(
       ValueRow("Top up", formatRupiah(cash.topUp), AsteraSkyBlue)
       ValueRow("Pengeluaran", formatRupiah(cash.outgoing), AsteraRed)
       HorizontalDivider(color = AsteraDivider, modifier = Modifier.padding(vertical = 6.dp))
-      ValueRow("Selisih", (if (net >= 0) "+" else "") + formatRupiah(net), if (net >= 0) AsteraGreen else AsteraRed, bold = true)
+      ValueRow("Selisih", formatSignedRupiah(net), if (net >= 0) AsteraGreen else AsteraRed, bold = true)
     }
     SectionTitle("Tujuan transfer terbesar")
     if (recipients.isEmpty()) {
@@ -236,7 +239,7 @@ fun CompareMonthsScreen(currentUserId: String, transactions: List<TransactionRec
     AsteraCard {
       Text("Selisih pengeluaran", color = AsteraTextSecondary, style = MaterialTheme.typography.bodySmall)
       Text(
-        (if (diff > 0) "+" else "") + formatRupiah(diff),
+        formatSignedRupiah(diff),
         color = if (diff > 0) AsteraRed else AsteraGreen,
         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
       )
@@ -335,12 +338,14 @@ private fun QuotaRule(title: String, body: String) {
 fun ExportReportScreen(
   currentUserId: String,
   transactions: List<TransactionRecord>,
+  userName: String,
   onError: (String) -> Unit,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
   val monthKey = currentMonthKey()
   val report = remember(transactions) { buildCashflowReport(currentUserId, transactions, monthKey) }
+  val comparison = remember(transactions) { compareWithPreviousMonth(currentUserId, transactions) }
   AssistantPage(
     title = "Ekspor laporan",
     subtitle = "Unduh laporan arus kas Dompet Astera.",
@@ -360,8 +365,13 @@ fun ExportReportScreen(
     FeatureRow(Icons.Rounded.Description, "Unduh PDF (.pdf)", "Dokumen rapi untuk dibaca atau dicetak", onClick = {
       shareReport(context, "laporan-astera-$monthKey.pdf", "application/pdf", onError) { writeCashflowPdf(it, report) }
     })
+    FeatureRow(Icons.Rounded.Slideshow, "Unduh PowerPoint (.pptx)", "Slide ringkasan, kategori, dan perbandingan siap presentasi", onClick = {
+      shareReport(context, "laporan-pengeluaran-astera-$monthKey.pptx", PPTX_MIME, onError) {
+        writeExpensePptx(it, report, comparison, userName)
+      }
+    })
     Text(
-      "Kedua format memakai transaksi dan periode yang sama dengan ringkasan di aplikasi.",
+      "Semua format memakai transaksi dan periode yang sama dengan ringkasan di aplikasi.",
       color = AsteraTextSecondary,
       style = MaterialTheme.typography.bodySmall,
     )
@@ -369,6 +379,7 @@ fun ExportReportScreen(
 }
 
 private const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+private const val PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 private fun shareReport(
   context: Context,

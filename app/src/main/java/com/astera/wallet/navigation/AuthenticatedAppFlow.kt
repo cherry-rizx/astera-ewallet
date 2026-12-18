@@ -543,6 +543,7 @@ internal fun AuthenticatedAppFlow(
             ExportReportScreen(
               currentUserId = currentUserId,
               transactions = currentTransactions(),
+              userName = currentProfile()?.name.orEmpty(),
               onError = { viewModel.showMessage(it) },
               onBack = { navController.popBackStack() },
             )

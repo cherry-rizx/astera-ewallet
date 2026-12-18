@@ -85,7 +85,7 @@ fun PlusScreen(
       }
     }
     Text("Asisten untuk laporan dan anggaranmu", color = Color.White, style = MaterialTheme.typography.titleMedium)
-    Benefit(Icons.Rounded.Description, "Laporan arus kas", "Unduh rincian bulanan sebagai Excel atau PDF, lalu bandingkan pengeluaranmu.")
+    Benefit(Icons.Rounded.Description, "Laporan arus kas", "Unduh rincian bulanan sebagai Excel, PDF, atau PowerPoint, lalu bandingkan pengeluaranmu.")
     Benefit(Icons.Rounded.Shield, "Batas belanja dan jatah harian", "Jeda pembayaran yang melewati batas atau hitung jatah sampai gajian.")
     Benefit(Icons.Rounded.Autorenew, "Perpanjangan manual", "Aktif 30 hari sejak pembayaran berhasil. Chat asisten tanpa batas token.")
     Text("Saldo dompet: ${formatRupiah(balance)}", color = AsteraTextSecondary, style = MaterialTheme.typography.bodySmall)
