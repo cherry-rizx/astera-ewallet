@@ -229,3 +229,66 @@ test("Budgets & Bank Accounts: owner isolation enforced", async () => {
     aliceDb.collection("bank_accounts").doc(`${ALICE_UID}_alpha`).update({ balance: 0 })
   );
 });
+
+function wibDayKey(offsetDays = 0) {
+  const d = new Date(Date.now() + 7 * 3600 * 1000 + offsetDays * 86400 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+async function seedTwoUsers() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    for (const [uid, name, phone, email] of [
+      [ALICE_UID, "Alice", "081234567890", "alice@example.com"],
+      [BOB_UID, "Bob", "081987654321", "bob@example.com"],
+    ]) {
+      await ctx.firestore().collection("users").doc(uid).set({
+        uid, name, phone, email, balance: 10000000, createdAt: pastDate(),
+      });
+    }
+  });
+}
+
+// Transfer lengkap seperti di aplikasi (batch: saldo pengirim, penerima, batas harian, transaksi).
+function transferBatch(db, txId, amount, dayKey) {
+  const batch = db.batch();
+  batch.update(db.collection("users").doc(ALICE_UID), {
+    balance: 10000000 - amount, lastTransactionId: txId,
+  });
+  batch.update(db.collection("users").doc(BOB_UID), {
+    balance: 10000000 + amount, lastTransactionId: txId,
+  });
+  batch.set(db.collection("daily_transfer_limits").doc(`${ALICE_UID}_${dayKey}`), {
+    uid: ALICE_UID, dayKey, transferredAmount: amount, lastTransactionId: txId, updatedAt: pastDate(),
+  });
+  batch.set(db.collection("transactions").doc(txId), {
+    senderId: ALICE_UID, receiverId: BOB_UID, senderName: "Alice", receiverName: "Bob",
+    type: "transfer", amount, note: "", outOfBudget: false, dayKey, createdAt: pastDate(),
+  });
+  return batch.commit();
+}
+
+test("Users: profile cannot be deleted (no re-create to refill starting balance)", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).delete());
+});
+
+test("Transfers: today's dayKey succeeds, a fake dayKey cannot bypass the daily limit", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(transferBatch(aliceDb, "tx_future", 100000, "2099-01-01"));
+  await assertFails(transferBatch(aliceDb, "tx_tomorrow", 100000, wibDayKey(1)));
+  await assertSucceeds(transferBatch(aliceDb, "tx_today", 100000, wibDayKey()));
+});
+
+test("Daily limits: cannot create a limit document under another user's id", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const today = wibDayKey();
+  const base = { uid: ALICE_UID, dayKey: today, transferredAmount: 5000000, updatedAt: pastDate() };
+  await assertFails(aliceDb.collection("daily_transfer_limits").doc(`${BOB_UID}_${today}`).set(base));
+  await assertFails(
+    aliceDb.collection("daily_transfer_limits").doc(`${ALICE_UID}_${wibDayKey(1)}`)
+      .set({ ...base, dayKey: wibDayKey(1) })
+  );
+  await assertSucceeds(aliceDb.collection("daily_transfer_limits").doc(`${ALICE_UID}_${today}`).set(base));
+});
