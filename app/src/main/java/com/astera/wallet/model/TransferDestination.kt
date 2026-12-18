@@ -13,6 +13,12 @@ object TransactionTypes {
 
   /** receiverId untuk transfer keluar ASTERA (tidak ada akun ASTERA penerima). */
   const val EXTERNAL_RECEIVER_ID = "external"
+
+  /** Pembelian keanggotaan Astera Plus dari saldo dompet. */
+  const val SUBSCRIPTION = "subscription"
+
+  /** receiverId untuk pembelian Astera Plus. */
+  const val PLUS_RECEIVER_ID = "astera_plus"
 }
 
 /** Jenis tujuan transfer keluar, sesuai tab "Ke Rekening Bank" / "Ke E-Wallet". */
@@ -41,13 +47,16 @@ fun TransactionRecord.isTopUp(): Boolean = type == TransactionTypes.TOPUP
 
 fun TransactionRecord.isExternalTransfer(): Boolean = type == TransactionTypes.EXTERNAL_TRANSFER
 
+fun TransactionRecord.isSubscription(): Boolean = type == TransactionTypes.SUBSCRIPTION
+
 /** Uang masuk ke dompet pengguna ini (transfer masuk atau top up). */
 fun TransactionRecord.isIncomingFor(uid: String): Boolean =
   isTopUp() || (type == TransactionTypes.TRANSFER && receiverId == uid && senderId != uid)
 
-/** Pengeluaran: transfer ke pengguna ASTERA lain atau ke bank / e-wallet lain. */
+/** Pengeluaran: transfer ke pengguna ASTERA lain, ke bank / e-wallet lain, atau beli Astera Plus. */
 fun TransactionRecord.isOutgoingFor(uid: String): Boolean =
-  senderId == uid && (isExternalTransfer() || (type == TransactionTypes.TRANSFER && receiverId != uid))
+  senderId == uid &&
+    (isExternalTransfer() || isSubscription() || (type == TransactionTypes.TRANSFER && receiverId != uid))
 
 /** Contoh: "BCA • 3067 2519 4800" untuk transfer keluar. */
 fun TransactionRecord.destinationLabel(): String = "$destinationProvider • $destinationAccount"

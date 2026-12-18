@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -64,6 +66,8 @@ fun SpendingSummaryScreen(
   currentUserId: String,
   transactionsState: UiState<List<TransactionRecord>>,
   modifier: Modifier = Modifier,
+  /** Diisi saat dibuka dari Asisten (bukan tab), untuk tombol kembali. */
+  onBack: (() -> Unit)? = null,
 ) {
   Box(modifier = modifier.fillMaxSize()) {
     Column(
@@ -76,6 +80,15 @@ fun SpendingSummaryScreen(
           .padding(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      if (onBack != null) {
+        IconButton(onClick = onBack) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Kembali",
+            tint = Color.White,
+          )
+        }
+      }
       Column {
         Text("Ringkasan", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Spacer(Modifier.height(4.dp))

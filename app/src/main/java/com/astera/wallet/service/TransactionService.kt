@@ -323,6 +323,79 @@ class TransactionService(private val db: FirebaseFirestore) {
   }
 
   /**
+   * Membeli Astera Plus (Rp19.000, aktif 30 hari) dari saldo dompet. Saldo, keanggotaan, dan
+   * transaksi ditulis dalam satu transaksi Firestore; rules memastikan harganya tepat.
+   */
+  suspend fun executeSubscription(uid: String, userName: String): ServiceResult<TransactionRecord> {
+    val userRef = db.collection("users").document(uid)
+    val membershipRef = db.collection("memberships").document(uid)
+    val txRef = db.collection("transactions").document()
+    val note = "Astera Plus 30 hari"
+
+    return try {
+      db.runTransaction { transaction ->
+          val userSnap = transaction.get(userRef)
+          if (!userSnap.exists()) throw IllegalStateException("Profil pengguna tidak ditemukan.")
+          val balance = userSnap.getLong("balance") ?: 0L
+          if (balance < PLUS_PRICE) throw IllegalStateException(INSUFFICIENT_BALANCE)
+          val membershipSnap = transaction.get(membershipRef)
+          val paidAt = membershipSnap.getTimestamp("paidAt")?.toDate()
+          if (paidAt != null && paidAt.time + PLUS_DURATION_MS > System.currentTimeMillis()) {
+            throw IllegalStateException("Astera Plus kamu masih aktif.")
+          }
+
+          transaction.update(userRef, mapOf("balance" to balance - PLUS_PRICE, "lastTransactionId" to txRef.id))
+          transaction.set(
+            membershipRef,
+            mapOf(
+              "uid" to uid,
+              "plan" to "plus",
+              "paidAt" to FieldValue.serverTimestamp(),
+              "lastTransactionId" to txRef.id,
+            ),
+          )
+          transaction.set(
+            txRef,
+            mapOf(
+              "senderId" to uid,
+              "receiverId" to TransactionTypes.PLUS_RECEIVER_ID,
+              "senderName" to userName,
+              "receiverName" to "Astera Plus",
+              "type" to TransactionTypes.SUBSCRIPTION,
+              "amount" to PLUS_PRICE,
+              "note" to note,
+              "outOfBudget" to false,
+              "createdAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+          null
+        }
+        .await()
+
+      ServiceResult.Success(
+        TransactionRecord(
+          id = txRef.id,
+          senderId = uid,
+          receiverId = TransactionTypes.PLUS_RECEIVER_ID,
+          senderName = userName,
+          receiverName = "Astera Plus",
+          type = TransactionTypes.SUBSCRIPTION,
+          amount = PLUS_PRICE,
+          note = note,
+          createdAt = Timestamp.now(),
+        )
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: IllegalStateException) {
+      ServiceResult.Error(e.message ?: "Pembayaran Astera Plus gagal.")
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, txRef.path)
+      ServiceResult.Error(friendlyFirestoreMessage(e, "Pembayaran Astera Plus gagal. Coba lagi."))
+    }
+  }
+
+  /**
    * Bagian pengirim dari setiap transfer (di dalam runTransaction): cek saldo dan batas harian,
    * lalu kurangi saldo, catat batas harian, dan tambah pemakaian anggaran bulan ini.
    * Melempar IllegalStateException dengan pesan untuk pengguna jika ditolak.
@@ -343,7 +416,7 @@ class TransactionService(private val db: FirebaseFirestore) {
     val senderSnap = transaction.get(senderRef)
     if (!senderSnap.exists()) throw IllegalStateException("Profil pengirim tidak ditemukan.")
     val senderBalance = senderSnap.getLong("balance") ?: 0L
-    if (senderBalance < amount) throw IllegalStateException("Saldo dompet tidak mencukupi.")
+    if (senderBalance < amount) throw IllegalStateException(INSUFFICIENT_BALANCE)
     val budgetSnap = transaction.get(budgetRef)
     val dailySnap = transaction.get(dailyRef)
     val dailyTransferred = dailySnap.getLong("transferredAmount") ?: 0L
@@ -388,5 +461,6 @@ class TransactionService(private val db: FirebaseFirestore) {
     const val MAX_TRANSFER_AMOUNT = 5_000_000L
     const val MAX_DAILY_TRANSFER_AMOUNT = 5_000_000L
     const val MAX_TOPUP_AMOUNT = 1_000_000L
+    const val INSUFFICIENT_BALANCE = "Saldo dompet tidak mencukupi."
   }
 }

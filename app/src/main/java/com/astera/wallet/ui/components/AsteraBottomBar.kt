@@ -20,11 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.InsertChartOutlined
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.InsertChart
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -54,7 +54,7 @@ enum class MainTab(val route: String, val label: String) {
   BERANDA("beranda", "Beranda"),
   TRANSAKSI("transaksi", "Transaksi"),
   QRIS("qris", "QRIS"),
-  RINGKASAN("ringkasan", "Ringkasan"),
+  PRODUK("produk", "Produk"),
   AKUN("akun", "Akun"),
 }
 
@@ -166,6 +166,6 @@ private fun iconFor(tab: MainTab, selected: Boolean): ImageVector =
     MainTab.BERANDA -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
     MainTab.TRANSAKSI -> if (selected) Icons.Rounded.SwapHoriz else Icons.Outlined.SwapHoriz
     MainTab.QRIS -> Icons.Rounded.QrCode2
-    MainTab.RINGKASAN -> if (selected) Icons.Rounded.InsertChart else Icons.Outlined.InsertChartOutlined
+    MainTab.PRODUK -> if (selected) Icons.Rounded.GridView else Icons.Outlined.GridView
     MainTab.AKUN -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
   }

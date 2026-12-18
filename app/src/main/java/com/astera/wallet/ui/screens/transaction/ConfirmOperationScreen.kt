@@ -78,6 +78,7 @@ fun ConfirmOperationScreen(
         title =
           when (pendingOperation) {
             is PendingOperation.TopUp -> "Konfirmasi Top Up"
+            PendingOperation.Subscription -> "Checkout Plus"
             else -> "Konfirmasi Transfer"
           },
         subtitle = "Periksa kembali detail transaksi",
@@ -182,6 +183,28 @@ fun ConfirmOperationScreen(
                 }
               }
             }
+            PendingOperation.Subscription -> {
+              AsteraCard {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(text = "Ringkasan pesanan", style = MaterialTheme.typography.bodySmall, color = AsteraTextSecondary)
+                  SimulasiBadge()
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = "Astera Plus", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(
+                  text = "1 keanggotaan · 30 hari",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = AsteraTextSecondary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                DetailRow(label = "Metode pembayaran", value = "Dompet ASTERA")
+                DetailRow(label = "Perpanjangan", value = "Manual")
+              }
+            }
           }
 
           // Details card
@@ -193,6 +216,7 @@ fun ConfirmOperationScreen(
                 is PendingOperation.Transfer -> pendingOperation.note
                 is PendingOperation.ExternalTransfer -> pendingOperation.note
                 is PendingOperation.TopUp -> ""
+                PendingOperation.Subscription -> ""
               }
             if (note.isNotBlank()) {
               DetailRow(label = "Pesan", value = note)
@@ -253,7 +277,7 @@ fun ConfirmOperationScreen(
           Spacer(modifier = Modifier.weight(1f))
 
           AsteraPrimaryButton(
-            text = "Lanjutkan",
+            text = if (pendingOperation == PendingOperation.Subscription) "Bayar ${formatRupiah(pendingOperation.amount)}" else "Lanjutkan",
             onClick = {
               if (pendingOperation.outOfBudget) {
                 showBudgetWarningDialog = true

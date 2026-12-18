@@ -58,7 +58,7 @@ service cloud.firestore {
              data.receiverId is string && data.receiverId.size() >= 1 && data.receiverId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
              data.receiverName is string && data.receiverName.size() >= 1 && data.receiverName.size() <= 80 &&
-             data.type is string && (data.type == 'transfer' || data.type == 'topup' || data.type == 'external_transfer') &&
+             data.type is string && (data.type == 'transfer' || data.type == 'topup' || data.type == 'external_transfer' || data.type == 'subscription') &&
              data.amount is int && data.amount > 0 && data.amount <= 5000000 &&
              data.note is string && data.note.size() <= 200 &&
              data.outOfBudget is bool &&
@@ -173,6 +173,67 @@ service cloud.firestore {
              isExternalTransferSettlement(txId, tx);
     }
 
+    // ---------- Asisten Astera & Astera Plus ----------
+
+    function membershipPath(uid) {
+      return /databases/$(database)/documents/memberships/$(uid);
+    }
+
+    // Plus aktif 30 hari sejak paidAt.
+    function isPlusActive(uid) {
+      return exists(membershipPath(uid)) &&
+             get(membershipPath(uid)).data.paidAt + duration.value(30, 'd') > request.time;
+    }
+
+    // Bulan berjalan (yyyy-MM) di zona WIB.
+    function wibMonthKey(t) {
+      let w = t + duration.value(7, 'h');
+      return string(w.year()) + '-' + pad2(w.month());
+    }
+
+    // Beli Astera Plus Rp19.000: saldo pengirim berkurang tepat sebesar harga dan keanggotaan ditulis
+    // di batch yang sama dengan paidAt == waktu server.
+    function isSubscriptionSettlement(txId, tx) {
+      let senderBefore = get(userPath(tx.senderId)).data;
+      let senderAfter = getAfter(userPath(tx.senderId)).data;
+      let membershipAfter = getAfter(membershipPath(tx.senderId)).data;
+      return tx.type == 'subscription' && tx.receiverId == 'astera_plus' &&
+             tx.amount == 19000 &&
+             isUserNotBlocked(tx.senderId) &&
+             senderBefore.balance - senderAfter.balance == tx.amount &&
+             senderAfter.lastTransactionId == txId &&
+             membershipAfter.lastTransactionId == txId &&
+             membershipAfter.paidAt == request.time;
+    }
+
+    function isValidSubscriptionWalletUpdate(userId) {
+      let txId = incoming().lastTransactionId;
+      let path = transactionPath(txId);
+      let tx = getAfter(path).data;
+      return txId is string && isValidId(txId) && existsAfter(path) &&
+             tx.type == 'subscription' &&
+             tx.senderId == userId && request.auth.uid == userId &&
+             existing().balance - incoming().balance == tx.amount &&
+             isSubscriptionSettlement(txId, tx);
+    }
+
+    // Pilih satu jenis penyelesaian berdasarkan tipe transaksi, supaya aturan tidak mengevaluasi
+    // keempatnya (batas 1000 ekspresi per permintaan).
+    function isValidWalletUpdate(userId) {
+      let txId = incoming().lastTransactionId;
+      let txType = txId is string && isValidId(txId) && existsAfter(transactionPath(txId))
+        ? getAfter(transactionPath(txId)).data.type : '';
+      return txType == 'transfer' ? isValidTransferWalletUpdate(userId)
+           : txType == 'topup' ? isValidTopUpWalletUpdate(userId)
+           : txType == 'external_transfer' ? isValidExternalWalletUpdate(userId)
+           : txType == 'subscription' ? isValidSubscriptionWalletUpdate(userId)
+           : false;
+    }
+
+    function isValidLimitValue(v) {
+      return v == null || (v is int && v > 0 && v <= 100000000);
+    }
+
     function isTopUpBankDebit(uid, txId, part) {
       let path = /databases/$(database)/documents/bank_accounts/$(part.bankId);
       let before = get(path).data;
@@ -265,8 +326,7 @@ service cloud.firestore {
                        ((request.auth.uid == userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'photoUrl', 'accountNumber'])) ||
                         (incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransactionId']) &&
-                         (isValidTransferWalletUpdate(userId) || isValidTopUpWalletUpdate(userId) ||
-                          isValidExternalWalletUpdate(userId))));
+                         isValidWalletUpdate(userId)));
 
       // Tidak boleh dihapus: hapus lalu buat ulang akan mengisi saldo awal Rp 10.000.000 lagi.
       allow delete: if false;
@@ -348,7 +408,11 @@ service cloud.firestore {
                           incoming().amount <= 5000000 &&
                           !('splitDetail' in incoming()) &&
                           isValidExternalDestination(incoming()) &&
-                          isExternalTransferSettlement(transactionId, incoming()))
+                          isExternalTransferSettlement(transactionId, incoming())) ||
+                         (incoming().type == 'subscription' &&
+                          incoming().receiverId == 'astera_plus' &&
+                          !('splitDetail' in incoming()) &&
+                          isSubscriptionSettlement(transactionId, incoming()))
                        );
 
       allow update, delete: if false;
@@ -431,6 +495,74 @@ service cloud.firestore {
                                incoming().token is string &&
                                incoming().token.size() > 0 &&
                                incoming().token.size() <= 4096;
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Pemakaian token chat Asisten Astera. Hanya bertambah 1 per tulisan; paket Gratis maksimal 8
+    // per bulan. Bulan baru dimulai lagi dari 1.
+    match /ai_usage/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasOnly(['uid', 'monthKey', 'used']) &&
+                       incoming().uid == userId &&
+                       incoming().monthKey == wibMonthKey(request.time) &&
+                       incoming().used == 1;
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasOnly(['uid', 'monthKey', 'used']) &&
+                       incoming().uid == userId &&
+                       incoming().monthKey == wibMonthKey(request.time) &&
+                       incoming().used is int &&
+                       ((existing().monthKey == incoming().monthKey && incoming().used == existing().used + 1) ||
+                        (existing().monthKey != incoming().monthKey && incoming().used == 1)) &&
+                       (incoming().used <= 8 || isPlusActive(userId));
+
+      allow delete: if false;
+    }
+
+    // Keanggotaan Astera Plus: hanya lewat pembayaran (transaksi 'subscription' di batch yang sama),
+    // dan baru bisa dibeli lagi setelah masa aktif 30 hari berakhir (perpanjangan manual).
+    match /memberships/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               incoming().keys().hasOnly(['uid', 'plan', 'paidAt', 'lastTransactionId']) &&
+                               incoming().uid == userId &&
+                               incoming().plan == 'plus' &&
+                               incoming().paidAt == request.time &&
+                               isValidId(incoming().lastTransactionId) &&
+                               existsAfter(transactionPath(incoming().lastTransactionId)) &&
+                               getAfter(transactionPath(incoming().lastTransactionId)).data.type == 'subscription' &&
+                               getAfter(transactionPath(incoming().lastTransactionId)).data.senderId == userId &&
+                               (resource == null || existing().paidAt + duration.value(30, 'd') <= request.time);
+
+      allow delete: if false;
+    }
+
+    // Batas belanja harian/mingguan. Mengatur batas butuh Astera Plus; menghapus (null) selalu boleh.
+    match /spending_limits/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               incoming().keys().hasOnly(['uid', 'daily', 'weekly', 'updatedAt']) &&
+                               incoming().uid == userId &&
+                               isValidLimitValue(incoming().get('daily', null)) &&
+                               isValidLimitValue(incoming().get('weekly', null)) &&
+                               incoming().updatedAt == request.time &&
+                               (isPlusActive(userId) ||
+                                ((incoming().get('daily', null) == null ||
+                                  (resource != null && incoming().get('daily', null) == existing().get('daily', null))) &&
+                                 (incoming().get('weekly', null) == null ||
+                                  (resource != null && incoming().get('weekly', null) == existing().get('weekly', null)))));
+
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 

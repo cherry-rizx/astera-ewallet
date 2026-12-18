@@ -1,5 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.time.Duration
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -21,6 +22,15 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Asisten Astera (9router). Nilai diambil dari .env (tidak di-commit); kosong jika belum diisi.
+    val env = Properties().apply {
+      rootProject.file(".env").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }
+    listOf("NINE_ROUTER_BASE_URL", "NINE_ROUTER_API_KEY", "NINE_ROUTER_MODEL").forEach { key ->
+      val value = env.getProperty(key, "").trim().removeSurrounding("\"")
+      buildConfigField("String", key, "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -84,6 +94,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  // Kunci 9router ditulis sendiri di bawah supaya nilai kosong tetap jadi string Java yang valid.
+  ignoreList.add("NINE_ROUTER_.*")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -127,7 +139,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.mlkit.barcode.scanning)

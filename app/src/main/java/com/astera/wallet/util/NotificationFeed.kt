@@ -10,6 +10,7 @@ import com.astera.wallet.model.UserSecret
 import com.astera.wallet.service.NotificationSettings
 import com.google.firebase.Timestamp
 import com.astera.wallet.model.isExternalTransfer
+import com.astera.wallet.model.isSubscription
 import com.astera.wallet.model.isTopUp
 
 /**
@@ -123,6 +124,16 @@ private fun transactionNotification(currentUserId: String, tx: TransactionRecord
         kind = NotificationKind.TRANSFER_OUT,
         title = "Transfer Berhasil",
         body = "$amount ke ${tx.receiverName} (${tx.destinationProvider})",
+        timestamp = tx.createdAt,
+        transactionId = tx.id,
+      )
+    tx.isSubscription() ->
+      AppNotification(
+        id = "tx_${tx.id}",
+        category = NotificationCategory.TRANSAKSI,
+        kind = NotificationKind.TRANSFER_OUT,
+        title = "Astera Plus Aktif",
+        body = "$amount dibayar dari Dompet ASTERA untuk 30 hari",
         timestamp = tx.createdAt,
         transactionId = tx.id,
       )

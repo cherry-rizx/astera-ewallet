@@ -13,7 +13,15 @@ import com.astera.wallet.model.TransactionRecord
 import com.astera.wallet.model.UserDirectoryEntry
 import com.astera.wallet.model.UserProfile
 import com.astera.wallet.model.UserSecret
+import com.astera.wallet.model.Membership
+import com.astera.wallet.model.SpendingLimitSettings
+import com.astera.wallet.service.AssistantService
 import com.astera.wallet.service.BankService
+import com.astera.wallet.service.PLUS_PRICE
+import com.astera.wallet.service.isActive
+import com.astera.wallet.util.LimitCheck
+import com.astera.wallet.util.LimitPeriod
+import com.astera.wallet.util.checkSpendingLimits
 import com.astera.wallet.service.BudgetService
 import com.astera.wallet.service.NotificationSettings
 import com.astera.wallet.service.PinVerifyOutcome
@@ -75,6 +83,12 @@ sealed interface PendingOperation {
     val splitPreview: List<SplitDetailItem>,
     override val outOfBudget: Boolean,
   ) : PendingOperation
+
+  /** Beli Astera Plus Rp19.000 (30 hari) dari saldo dompet. */
+  data object Subscription : PendingOperation {
+    override val amount: Long = PLUS_PRICE
+    override val outOfBudget: Boolean = false
+  }
 }
 
 sealed interface PinSubmissionState {
@@ -96,7 +110,28 @@ class MainViewModel(
   private val budgetService: BudgetService,
   private val bankService: BankService,
   private val profileService: ProfileService,
+  private val assistantService: AssistantService,
 ) : ViewModel() {
+
+  /** Keanggotaan Astera Plus (null = belum pernah beli). */
+  val membershipState: StateFlow<Membership?> =
+    assistantService
+      .observeMembership(currentUserId)
+      .catch { error ->
+        Log.w(TAG, "Error observing membership", error)
+        emit(null)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+  /** Batas belanja harian/mingguan yang diatur lewat asisten. */
+  val spendingLimits: StateFlow<SpendingLimitSettings?> =
+    assistantService
+      .observeLimits(currentUserId)
+      .catch { error ->
+        Log.w(TAG, "Error observing spending limits", error)
+        emit(null)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
   val profileState: StateFlow<UiState<UserProfile?>> =
     walletService
@@ -196,6 +231,18 @@ class MainViewModel(
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+  /** Batas belanja yang akan terlewati oleh transaksi yang sedang disiapkan (layar "Melewati batas"). */
+  private val _limitBreach = MutableStateFlow<LimitCheck?>(null)
+  val limitBreach: StateFlow<LimitCheck?> = _limitBreach.asStateFlow()
+
+  /** Penerima/tujuan transaksi yang dijeda, untuk ditampilkan di layar jeda dan dibatalkan. */
+  private val _pausedRecipientLabel = MutableStateFlow("")
+  val pausedRecipientLabel: StateFlow<String> = _pausedRecipientLabel.asStateFlow()
+
+  /** true jika pengguna memilih "Lanjutkan satu kali" untuk transaksi yang sedang berjalan. */
+  private val _limitExceptionUsed = MutableStateFlow(false)
+  val limitExceptionUsed: StateFlow<Boolean> = _limitExceptionUsed.asStateFlow()
+
   private var wrongPinCounter = 0
 
   init {
@@ -245,11 +292,37 @@ class MainViewModel(
     }
   }
 
+  /**
+   * Cek batas belanja untuk transaksi yang baru disiapkan. Mengembalikan true jika transaksi dijeda
+   * (pemanggil membuka layar "Melewati batas belanja" alih-alih Konfirmasi).
+   */
+  private fun pauseIfOverLimit(amount: Long, recipientLabel: String): Boolean {
+    val transactions = (transactionsState.value as? UiState.Success)?.data.orEmpty()
+    val breach = checkSpendingLimits(currentUserId, transactions, spendingLimits.value, amount)
+    _limitBreach.value = breach
+    _limitExceptionUsed.value = false
+    _pausedRecipientLabel.value = recipientLabel
+    return breach != null
+  }
+
+  /** "Lanjutkan satu kali": transaksi ini boleh melewati batas, batas tetap aktif. */
+  fun allowLimitOnce() {
+    _limitExceptionUsed.value = true
+    _limitBreach.value = null
+  }
+
+  /** "Pertahankan batas": transaksi dibatalkan, tidak ada saldo yang terpotong. */
+  fun keepLimitAndCancel() {
+    _pendingOperation.value = null
+    _limitBreach.value = null
+    _limitExceptionUsed.value = false
+  }
+
   fun prepareTransfer(
     recipient: UserDirectoryEntry,
     amount: Long,
     note: String,
-  ) {
+  ): Boolean {
     val budget = (budgetState.value as? UiState.Success)?.data
     val overBudget =
       budget != null && budget.monthlyLimit > 0L && (budget.spentThisMonth + amount > budget.monthlyLimit)
@@ -263,8 +336,10 @@ class MainViewModel(
         outOfBudget = overBudget,
       )
     _pinState.value = PinSubmissionState.Idle
+    return pauseIfOverLimit(amount, recipient.name)
   }
 
+  /** @return true jika transaksi dijeda karena melewati batas belanja. */
   fun prepareExternalTransfer(
     destinationType: DestinationType,
     provider: String,
@@ -272,7 +347,7 @@ class MainViewModel(
     accountName: String,
     amount: Long,
     note: String,
-  ) {
+  ): Boolean {
     _pendingOperation.value =
       PendingOperation.ExternalTransfer(
         destinationType = destinationType,
@@ -284,6 +359,22 @@ class MainViewModel(
         outOfBudget = isOverBudget(amount),
       )
     _pinState.value = PinSubmissionState.Idle
+    return pauseIfOverLimit(amount, "${accountName.trim()} • $provider")
+  }
+
+  /**
+   * Menyiapkan pembelian Astera Plus. Mengembalikan pesan error jika belum bisa dibeli
+   * (saldo kurang atau Plus masih aktif), atau null jika siap ke Konfirmasi.
+   */
+  fun prepareSubscription(): String? {
+    val balance = (profileState.value as? UiState.Success)?.data?.balance ?: 0L
+    if (membershipState.value.isActive()) return "Astera Plus kamu masih aktif."
+    if (balance < PLUS_PRICE) return TransactionService.INSUFFICIENT_BALANCE
+    _pendingOperation.value = PendingOperation.Subscription
+    _limitBreach.value = null
+    _limitExceptionUsed.value = false
+    _pinState.value = PinSubmissionState.Idle
+    return null
   }
 
   private fun isOverBudget(amount: Long): Boolean {
@@ -380,6 +471,8 @@ class MainViewModel(
                       selectedBankIds = operation.selectedBankIds,
                       outOfBudget = operation.outOfBudget,
                     )
+                  PendingOperation.Subscription ->
+                    transactionService.executeSubscription(uid = currentUserId, userName = senderName)
                 }
               when (txRes) {
                 is ServiceResult.Success -> {
@@ -407,6 +500,19 @@ class MainViewModel(
           onDone()
         }
         is ServiceResult.Error -> _actionMessage.value = res.message
+      }
+    }
+  }
+
+  /** Mengatur ([amount] > 0) atau menghapus ([amount] null) batas belanja. */
+  fun setSpendingLimit(period: LimitPeriod, amount: Long?, onDone: (Boolean) -> Unit) {
+    viewModelScope.launch {
+      when (val res = assistantService.setLimit(currentUserId, spendingLimits.value, period, amount)) {
+        is ServiceResult.Success -> onDone(true)
+        is ServiceResult.Error -> {
+          _actionMessage.value = res.message
+          onDone(false)
+        }
       }
     }
   }
@@ -463,6 +569,11 @@ class MainViewModel(
 
   fun markNotificationsSeen() {
     viewModelScope.launch { profileService.markNotificationsSeen(currentUserId) }
+  }
+
+  /** Pesan singkat (snackbar) dari layar mana pun. */
+  fun showMessage(message: String) {
+    _actionMessage.value = message
   }
 
   fun clearActionMessage() {

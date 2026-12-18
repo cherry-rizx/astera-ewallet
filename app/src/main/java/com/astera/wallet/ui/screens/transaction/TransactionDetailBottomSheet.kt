@@ -29,6 +29,7 @@ import com.astera.wallet.util.formatFullTimestamp
 import com.astera.wallet.util.formatRupiah
 import com.astera.wallet.model.DestinationType
 import com.astera.wallet.model.isExternalTransfer
+import com.astera.wallet.model.isSubscription
 import com.astera.wallet.model.isTopUp
 import com.astera.wallet.util.formatAccountNumber
 
@@ -69,6 +70,7 @@ fun TransactionDetailBottomSheet(
         value =
           when {
             transaction.isTopUp() -> "Top Up Simulasi"
+            transaction.isSubscription() -> "Pembelian Astera Plus (30 hari)"
             transaction.isExternalTransfer() ->
               "Transfer ke ${DestinationType.from(transaction.destinationType)?.label ?: "Bank"}"
             else -> "Transfer Saldo ASTERA"

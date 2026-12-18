@@ -27,6 +27,31 @@ adb install -r app/build/outputs/apk/demo/app-demo.apk
 Petunjuk Firebase CLI, Rules, Storage, dan Cloud Functions ada di
 [FIREBASE_SETUP.md](FIREBASE_SETUP.md).
 
+## Asisten Astera (AI via 9router)
+
+Chat asisten memakai 9router (API kompatibel OpenAI). HP tidak bisa membuka `localhost` laptop,
+jadi pakai **URL tunnel** 9router.
+
+1. Jalankan 9router di laptop, aktifkan tunnel, lalu salin URL tunnel dan API key dari dashboard.
+2. Buat file `.env` di folder ini (sudah di-gitignore), isinya:
+   ```
+   NINE_ROUTER_BASE_URL=https://<url-tunnel>/v1
+   NINE_ROUTER_API_KEY=<api-key-9router>
+   NINE_ROUTER_MODEL=<nama-model-di-9router>
+   ```
+3. Build ulang aplikasi (`gradle assembleDemo`). Tanpa `.env`, layar asisten menampilkan pesan
+   "Asisten belum terhubung".
+
+Catatan:
+- API key ikut masuk ke APK karena aplikasi memanggil 9router langsung. Cukup untuk demo simulasi,
+  jangan dipakai untuk aplikasi sungguhan.
+- Angka di jawaban asisten (arus kas, kategori, batas) dihitung aplikasi dari transaksi Firestore;
+  model hanya merangkai kalimat.
+- Kuota 8 token per bulan (paket Gratis), keanggotaan Astera Plus (Rp19.000 / 30 hari), dan batas
+  belanja disimpan di Firestore (`ai_usage`, `memberships`, `spending_limits`) dan dijaga
+  `firestore.rules`. Deploy ulang rules setelah memperbarui aplikasi:
+  `firebase deploy --only firestore:rules`.
+
 ## Struktur proyek
 
 ```

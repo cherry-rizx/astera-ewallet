@@ -118,6 +118,7 @@ fun PinVerificationScreen(
                 is PendingOperation.Transfer -> "${pendingOperation.receiverName} • ASTERA"
                 is PendingOperation.ExternalTransfer -> "${pendingOperation.accountName} • ${pendingOperation.provider}"
                 is PendingOperation.TopUp -> "Top Up Simulasi Multi-Bank"
+                PendingOperation.Subscription -> "Astera Plus • 30 hari"
               }
             Text(
               text = subtitle,
