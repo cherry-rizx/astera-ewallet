@@ -292,3 +292,115 @@ test("Daily limits: cannot create a limit document under another user's id", asy
   );
   await assertSucceeds(aliceDb.collection("daily_transfer_limits").doc(`${ALICE_UID}_${today}`).set(base));
 });
+
+// ---------- Asisten Astera & Astera Plus ----------
+
+const firebaseCompat = require("firebase/compat/app");
+require("firebase/compat/firestore");
+const serverTimestamp = () => firebaseCompat.firestore.FieldValue.serverTimestamp();
+
+function wibMonthKey() {
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7);
+}
+
+function subscriptionBatch(db, txId, amount) {
+  const batch = db.batch();
+  batch.update(db.collection("users").doc(ALICE_UID), {
+    balance: 10000000 - amount, lastTransactionId: txId,
+  });
+  batch.set(db.collection("memberships").doc(ALICE_UID), {
+    uid: ALICE_UID, plan: "plus", paidAt: serverTimestamp(), lastTransactionId: txId,
+  });
+  batch.set(db.collection("transactions").doc(txId), {
+    senderId: ALICE_UID, receiverId: "astera_plus", senderName: "Alice", receiverName: "Astera Plus",
+    type: "subscription", amount, note: "Astera Plus 30 hari", outOfBudget: false, createdAt: pastDate(),
+  });
+  return batch.commit();
+}
+
+test("AI usage: token only grows by one, capped at 8 on the free plan", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ref = aliceDb.collection("ai_usage").doc(ALICE_UID);
+  const month = wibMonthKey();
+  await assertFails(ref.set({ uid: ALICE_UID, monthKey: month, used: 0 }));
+  await assertFails(ref.set({ uid: ALICE_UID, monthKey: "2020-01", used: 1 }));
+  await assertSucceeds(ref.set({ uid: ALICE_UID, monthKey: month, used: 1 }));
+  await assertSucceeds(ref.set({ uid: ALICE_UID, monthKey: month, used: 2 }));
+  await assertFails(ref.set({ uid: ALICE_UID, monthKey: month, used: 4 }));
+  await assertFails(ref.set({ uid: ALICE_UID, monthKey: month, used: 1 }));
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("ai_usage").doc(ALICE_UID).set({ uid: ALICE_UID, monthKey: month, used: 8 });
+  });
+  await assertFails(ref.set({ uid: ALICE_UID, monthKey: month, used: 9 }));
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("ai_usage").doc(ALICE_UID).get());
+});
+
+test("Astera Plus: only a paid Rp19.000 subscription creates a membership", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Keanggotaan tanpa pembayaran ditolak.
+  await assertFails(
+    aliceDb.collection("memberships").doc(ALICE_UID).set({
+      uid: ALICE_UID, plan: "plus", paidAt: serverTimestamp(), lastTransactionId: "tx_none",
+    })
+  );
+  // Harga yang salah ditolak.
+  await assertFails(subscriptionBatch(aliceDb, "tx_plus_cheap", 1000));
+  // Pembayaran yang benar berhasil.
+  await assertSucceeds(subscriptionBatch(aliceDb, "tx_plus_ok", 19000));
+});
+
+test("Astera Plus: cannot buy again while still active, and the AI token cap is lifted", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(subscriptionBatch(aliceDb, "tx_plus_1", 19000));
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({ balance: 10000000 });
+    await ctx.firestore().collection("ai_usage").doc(ALICE_UID).set({ uid: ALICE_UID, monthKey: wibMonthKey(), used: 8 });
+  });
+  await assertFails(subscriptionBatch(aliceDb, "tx_plus_2", 19000));
+  await assertSucceeds(
+    aliceDb.collection("ai_usage").doc(ALICE_UID).set({ uid: ALICE_UID, monthKey: wibMonthKey(), used: 9 })
+  );
+});
+
+test("Spending limits: setting a limit needs Plus, removing one is always allowed", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ref = aliceDb.collection("spending_limits").doc(ALICE_UID);
+
+  await assertFails(ref.set({ uid: ALICE_UID, daily: 50000, weekly: null, updatedAt: serverTimestamp() }));
+  await assertSucceeds(ref.set({ uid: ALICE_UID, daily: null, weekly: null, updatedAt: serverTimestamp() }));
+
+  await assertSucceeds(subscriptionBatch(aliceDb, "tx_plus_limits", 19000));
+  await assertSucceeds(ref.set({ uid: ALICE_UID, daily: 50000, weekly: null, updatedAt: serverTimestamp() }));
+  await assertFails(ref.set({ uid: ALICE_UID, daily: 0, weekly: null, updatedAt: serverTimestamp() }));
+  await assertFails(ref.set({ uid: ALICE_UID, daily: -5, weekly: null, updatedAt: serverTimestamp() }));
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("spending_limits").doc(ALICE_UID).get());
+});
+
+test("Transfers: a second transfer on the same day still settles", async () => {
+  await seedTwoUsers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const today = wibDayKey();
+  await assertSucceeds(transferBatch(aliceDb, "tx_day_1", 100000, today));
+
+  const batch = aliceDb.batch();
+  batch.update(aliceDb.collection("users").doc(ALICE_UID), { balance: 10000000 - 300000, lastTransactionId: "tx_day_2" });
+  batch.update(aliceDb.collection("users").doc(BOB_UID), { balance: 10000000 + 300000, lastTransactionId: "tx_day_2" });
+  batch.update(aliceDb.collection("daily_transfer_limits").doc(`${ALICE_UID}_${today}`), {
+    transferredAmount: 300000, lastTransactionId: "tx_day_2", updatedAt: pastDate(),
+  });
+  batch.set(aliceDb.collection("transactions").doc("tx_day_2"), {
+    senderId: ALICE_UID, receiverId: BOB_UID, senderName: "Alice", receiverName: "Bob",
+    type: "transfer", amount: 200000, note: "", outOfBudget: false, dayKey: today, createdAt: pastDate(),
+  });
+  await assertSucceeds(batch.commit());
+});

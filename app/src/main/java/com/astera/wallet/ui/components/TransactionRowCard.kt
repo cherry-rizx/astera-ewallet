@@ -38,6 +38,7 @@ import com.astera.wallet.util.formatRupiah
 import com.astera.wallet.util.formatTimeShort
 import com.astera.wallet.model.isExternalTransfer
 import com.astera.wallet.model.isIncomingFor
+import com.astera.wallet.model.isSubscription
 import com.astera.wallet.model.isTopUp
 
 @Composable
@@ -50,6 +51,7 @@ fun TransactionRowCard(
   val title =
     when {
       tx.isTopUp() -> "Top Up Simulasi"
+      tx.isSubscription() -> "Astera Plus • 30 hari"
       tx.isExternalTransfer() -> "Transfer ke ${tx.destinationProvider} • ${tx.receiverName}"
       isIncoming -> "Transfer dari ${tx.senderName}"
       else -> "Transfer ke ${tx.receiverName}"

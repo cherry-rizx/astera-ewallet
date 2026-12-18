@@ -45,7 +45,31 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.astera.wallet.R
 import com.astera.wallet.model.TransactionRecord
+import com.astera.wallet.service.AiService
+import com.astera.wallet.service.AssistantService
 import com.astera.wallet.service.BankService
+import com.astera.wallet.service.isActive
+import com.astera.wallet.ui.screens.assistant.AssistantChatScreen
+import com.astera.wallet.ui.screens.assistant.AssistantFeaturesScreen
+import com.astera.wallet.ui.screens.assistant.CashflowScreen
+import com.astera.wallet.ui.screens.assistant.CategoryScreen
+import com.astera.wallet.ui.screens.assistant.ChatQuotaScreen
+import com.astera.wallet.ui.screens.assistant.CompareMonthsScreen
+import com.astera.wallet.ui.screens.assistant.ExportReportScreen
+import com.astera.wallet.ui.screens.assistant.LimitExceededScreen
+import com.astera.wallet.ui.screens.assistant.ManageLimitsScreen
+import com.astera.wallet.ui.screens.assistant.PaydayAllowanceScreen
+import com.astera.wallet.ui.screens.assistant.SavingsTargetScreen
+import com.astera.wallet.ui.screens.assistant.TransactionCancelledScreen
+import com.astera.wallet.ui.screens.assistant.limitActivatedNote
+import com.astera.wallet.ui.screens.plus.PlusScreen
+import com.astera.wallet.ui.screens.plus.PlusStatusScreen
+import com.astera.wallet.ui.screens.products.ProductsScreen
+import com.astera.wallet.util.currentLimitStatus
+import com.astera.wallet.util.spentInPeriod
+import com.astera.wallet.viewmodel.AssistantViewModel
+import com.astera.wallet.viewmodel.PendingOperation
+import com.astera.wallet.viewmodel.ProposalState
 import com.astera.wallet.service.BudgetService
 import com.astera.wallet.service.ProfileService
 import com.astera.wallet.service.TransactionService
@@ -120,6 +144,28 @@ internal fun AuthenticatedAppFlow(
               budgetService = BudgetService(db),
               bankService = BankService(db),
               profileService = ProfileService(db, app.applicationContext),
+              assistantService = AssistantService(db),
+            )
+          }
+        },
+    )
+
+  val assistantViewModel: AssistantViewModel =
+    viewModel(
+      key = "assistant_$currentUserId",
+      factory =
+        viewModelFactory {
+          initializer {
+            val app = checkNotNull(this[APPLICATION_KEY])
+            val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+            AssistantViewModel(
+              currentUserId = currentUserId,
+              aiService = AiService(),
+              assistantService = AssistantService(db),
+              profileState = viewModel.profileState,
+              transactionsState = viewModel.transactionsState,
+              membershipState = viewModel.membershipState,
+              limitsState = viewModel.spendingLimits,
             )
           }
         },
@@ -143,6 +189,14 @@ internal fun AuthenticatedAppFlow(
   val userSecret by viewModel.userSecret.collectAsStateWithLifecycle()
   val notificationFeed by viewModel.notificationFeed.collectAsStateWithLifecycle()
   val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+  val membership by viewModel.membershipState.collectAsStateWithLifecycle()
+  val spendingLimits by viewModel.spendingLimits.collectAsStateWithLifecycle()
+  val limitBreach by viewModel.limitBreach.collectAsStateWithLifecycle()
+  val pausedRecipientLabel by viewModel.pausedRecipientLabel.collectAsStateWithLifecycle()
+  val limitExceptionUsed by viewModel.limitExceptionUsed.collectAsStateWithLifecycle()
+  val chatMessages by assistantViewModel.messages.collectAsStateWithLifecycle()
+  val chatSending by assistantViewModel.sending.collectAsStateWithLifecycle()
+  val chatQuota by assistantViewModel.quota.collectAsStateWithLifecycle()
 
   // Baru login/daftar -> langsung masuk. Sesi lama yang dipulihkan -> minta PIN/biometrik.
   var appUnlocked by remember(currentUserId) { mutableStateOf(skipAppUnlock) }
@@ -241,6 +295,41 @@ internal fun AuthenticatedAppFlow(
   // Dibaca di dalam tiap layar (bukan di sini) supaya perubahan saldo tidak me-recompose seluruh flow.
   fun currentProfile() = (profileState as? UiState.Success)?.data
 
+  fun currentTransactions() = (transactionsState as? UiState.Success)?.data.orEmpty()
+
+  val isPlus = membership.isActive()
+
+  // Transaksi yang melewati batas belanja dijeda dulu (C07) sebelum ke Konfirmasi.
+  fun continueAfterPrepare(paused: Boolean) {
+    navController.navigate(if (paused) AsteraRoutes.BATAS_TERLEWATI else AsteraRoutes.CONFIRM)
+  }
+
+  // Bersihkan stack ke beranda asisten (C01), atau buka jika belum ada di stack.
+  fun openAssistant() {
+    if (!navController.popBackStack(AsteraRoutes.ASISTEN, inclusive = false)) {
+      navController.navigate(AsteraRoutes.ASISTEN)
+    }
+  }
+
+  fun openPlusOrFeature(route: String) {
+    navController.navigate(if (isPlus) route else AsteraRoutes.PLUS)
+  }
+
+  // Status keanggotaan: L04 (baru dibayar), L05 (aktif), L06 (berakhir).
+  @Composable
+  fun PlusStatusPage(justPaid: Boolean) {
+    val receipt = currentTransactions().firstOrNull { it.id == membership?.lastTransactionId }
+    PlusStatusScreen(
+      membership = membership,
+      justPaid = justPaid,
+      onOpenChat = { openAssistant() },
+      onManageLimits = { navController.navigate(AsteraRoutes.KELOLA_BATAS) },
+      onShowReceipt = receipt?.let { tx -> { inspectedTransaction = tx } },
+      onRenew = { navController.navigate(AsteraRoutes.PLUS) },
+      onBack = { navController.popBackStack() },
+    )
+  }
+
   AsteraBackground {
     Scaffold(
       containerColor = Color.Transparent,
@@ -334,12 +423,10 @@ internal fun AuthenticatedAppFlow(
               onSelectRecipient = { viewModel.selectRecipient(it) },
               onQrUidScanned = { uid, ok, err -> viewModel.selectRecipientByQrUid(uid, ok, err) },
               onContinueTransfer = { recipient, amount, note ->
-                viewModel.prepareTransfer(recipient, amount, note)
-                navController.navigate(AsteraRoutes.CONFIRM)
+                continueAfterPrepare(viewModel.prepareTransfer(recipient, amount, note))
               },
               onContinueExternalTransfer = { type, provider, account, name, amount, note ->
-                viewModel.prepareExternalTransfer(type, provider, account, name, amount, note)
-                navController.navigate(AsteraRoutes.CONFIRM)
+                continueAfterPrepare(viewModel.prepareExternalTransfer(type, provider, account, name, amount, note))
               },
               onBack = { navController.popBackStack() },
             )
@@ -359,7 +446,202 @@ internal fun AuthenticatedAppFlow(
             SpendingSummaryScreen(
               currentUserId = currentUserId,
               transactionsState = transactionsState,
+              onBack = { navController.popBackStack() },
             )
+          }
+
+          composable(AsteraRoutes.PRODUK) {
+            ProductsScreen(
+              membership = membership,
+              onOpenAssistant = { navController.navigate(AsteraRoutes.ASISTEN) },
+              onOpenPlus = { navController.navigate(AsteraRoutes.PLUS) },
+              onOpenSummary = { navController.navigate(AsteraRoutes.RINGKASAN) },
+            )
+          }
+
+          composable(AsteraRoutes.ASISTEN) {
+            AssistantChatScreen(
+              userFirstName = currentProfile()?.name?.substringBefore(' ').orEmpty().ifBlank { "Nasabah" },
+              quota = chatQuota,
+              messages = chatMessages,
+              sending = chatSending,
+              isConfigured = assistantViewModel.isConfigured,
+              onSend = { assistantViewModel.send(it) },
+              onActivateProposal = { messageId, proposal ->
+                viewModel.setSpendingLimit(proposal.period, proposal.amount) { ok ->
+                  if (ok) {
+                    assistantViewModel.setProposalState(messageId, ProposalState.ACTIVATED)
+                    val spent = spentInPeriod(currentUserId, currentTransactions(), proposal.period)
+                    assistantViewModel.addAssistantNote(limitActivatedNote(proposal.period, proposal.amount, spent))
+                  }
+                }
+              },
+              onCancelProposal = { messageId ->
+                assistantViewModel.setProposalState(messageId, ProposalState.CANCELLED)
+                assistantViewModel.addAssistantNote("Oke, batasnya tidak jadi diaktifkan. Kamu bisa mengatur batas kapan saja.")
+              },
+              onOpenQuota = { navController.navigate(AsteraRoutes.ASISTEN_KUOTA) },
+              onOpenFeatures = { navController.navigate(AsteraRoutes.ASISTEN_FITUR) },
+              onOpenPlus = { navController.navigate(if (isPlus) AsteraRoutes.PLUS_STATUS else AsteraRoutes.PLUS) },
+              onOpenManageLimits = { navController.navigate(AsteraRoutes.KELOLA_BATAS) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.ASISTEN_FITUR) {
+            AssistantFeaturesScreen(
+              isPlus = isPlus,
+              onCashflow = { navController.navigate(AsteraRoutes.ARUS_KAS) },
+              onCategories = { navController.navigate(AsteraRoutes.KATEGORI) },
+              onSavings = { navController.navigate(AsteraRoutes.TARGET_TABUNGAN) },
+              onExport = { openPlusOrFeature(AsteraRoutes.LAPORAN_EKSPOR) },
+              onCompare = { openPlusOrFeature(AsteraRoutes.LAPORAN_BANDING) },
+              onPayday = { openPlusOrFeature(AsteraRoutes.JATAH_GAJIAN) },
+              onLimits = { openPlusOrFeature(AsteraRoutes.KELOLA_BATAS) },
+              onOpenPlus = { navController.navigate(AsteraRoutes.PLUS) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.ASISTEN_KUOTA) {
+            ChatQuotaScreen(
+              isPlus = chatQuota.isPlus,
+              remaining = chatQuota.remaining,
+              limit = chatQuota.limit,
+              onOpenPlus = { navController.navigate(AsteraRoutes.PLUS) },
+              onBackToChat = { openAssistant() },
+            )
+          }
+
+          composable(AsteraRoutes.ARUS_KAS) {
+            CashflowScreen(
+              currentUserId = currentUserId,
+              transactions = currentTransactions(),
+              onOpenSummary = { navController.navigate(AsteraRoutes.RINGKASAN) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.KATEGORI) {
+            CategoryScreen(currentUserId, currentTransactions(), onBack = { navController.popBackStack() })
+          }
+
+          composable(AsteraRoutes.TARGET_TABUNGAN) {
+            SavingsTargetScreen(
+              currentUserId = currentUserId,
+              balance = currentProfile()?.balance ?: 0L,
+              transactions = currentTransactions(),
+              onAskAssistant = { prompt ->
+                assistantViewModel.send(prompt)
+                openAssistant()
+              },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.LAPORAN_EKSPOR) {
+            ExportReportScreen(
+              currentUserId = currentUserId,
+              transactions = currentTransactions(),
+              onError = { viewModel.showMessage(it) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.LAPORAN_BANDING) {
+            CompareMonthsScreen(currentUserId, currentTransactions(), onBack = { navController.popBackStack() })
+          }
+
+          composable(AsteraRoutes.JATAH_GAJIAN) {
+            PaydayAllowanceScreen(balance = currentProfile()?.balance ?: 0L, onBack = { navController.popBackStack() })
+          }
+
+          composable(AsteraRoutes.KELOLA_BATAS) {
+            ManageLimitsScreen(
+              status = currentLimitStatus(currentUserId, currentTransactions(), spendingLimits),
+              isPlus = isPlus,
+              onSave = { period, amount, done ->
+                viewModel.setSpendingLimit(period, amount) { ok ->
+                  done(ok)
+                  if (ok) {
+                    assistantViewModel.addAssistantNote(
+                      if (amount == null) "Batas ${period.label} sudah dihapus. Kamu bisa mengatur batas baru kapan saja."
+                      else limitActivatedNote(period, amount, spentInPeriod(currentUserId, currentTransactions(), period))
+                    )
+                  }
+                }
+              },
+              onOpenPlus = { navController.navigate(AsteraRoutes.PLUS) },
+              onBackToChat = { openAssistant() },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.BATAS_TERLEWATI) {
+            // Dikunci saat layar dibuka: setelah "Lanjutkan satu kali" limitBreach jadi null, dan layar ini
+            // tidak boleh ikut menutup Konfirmasi yang sedang dibuka.
+            val breach = remember { limitBreach }
+            val amount = remember { pendingOperation?.amount ?: 0L }
+            if (breach == null) {
+              LaunchedEffect(Unit) { navController.popBackStack() }
+            } else {
+              LimitExceededScreen(
+                check = breach,
+                recipientLabel = pausedRecipientLabel,
+                onKeepLimit = {
+                  viewModel.keepLimitAndCancel()
+                  navController.navigate("${AsteraRoutes.TRANSAKSI_DIBATALKAN}/$amount") {
+                    popUpTo(AsteraRoutes.BERANDA) { inclusive = false }
+                  }
+                },
+                onContinueOnce = {
+                  viewModel.allowLimitOnce()
+                  navController.navigate(AsteraRoutes.CONFIRM) {
+                    popUpTo(AsteraRoutes.BATAS_TERLEWATI) { inclusive = true }
+                  }
+                },
+              )
+            }
+          }
+
+          composable("${AsteraRoutes.TRANSAKSI_DIBATALKAN}/{amount}") { entry ->
+            TransactionCancelledScreen(
+              amount = entry.arguments?.getString("amount")?.toLongOrNull() ?: 0L,
+              recipientLabel = pausedRecipientLabel,
+              onBackHome = { navController.popBackStack(AsteraRoutes.BERANDA, inclusive = false) },
+              onManageLimits = { navController.navigate(AsteraRoutes.KELOLA_BATAS) },
+            )
+          }
+
+          composable(AsteraRoutes.PLUS) {
+            var insufficient by remember { mutableStateOf(false) }
+            PlusScreen(
+              membership = membership,
+              balance = currentProfile()?.balance ?: 0L,
+              onBuy = {
+                when (val error = viewModel.prepareSubscription()) {
+                  null -> navController.navigate(AsteraRoutes.CONFIRM)
+                  TransactionService.INSUFFICIENT_BALANCE -> insufficient = true
+                  else -> viewModel.showMessage(error)
+                }
+              },
+              onOpenStatus = { navController.navigate(AsteraRoutes.PLUS_STATUS) },
+              onTopUp = {
+                insufficient = false
+                navController.navigate(AsteraRoutes.TOP_UP)
+              },
+              insufficientBalance = insufficient,
+              onDismissInsufficient = { insufficient = false },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(AsteraRoutes.PLUS_STATUS) {
+            PlusStatusPage(justPaid = false)
+          }
+
+          composable(AsteraRoutes.PLUS_AKTIF) {
+            PlusStatusPage(justPaid = true)
           }
 
           composable(AsteraRoutes.NOTIFIKASI) {
@@ -402,8 +684,9 @@ internal fun AuthenticatedAppFlow(
               pinState = pinState,
               onResetPinState = { viewModel.resetPinState() },
               onSubmitPin = { pin ->
+                val isSubscription = pendingOperation == PendingOperation.Subscription
                 viewModel.submitPin(pin) {
-                  navController.navigate(AsteraRoutes.SUCCESS) {
+                  navController.navigate(if (isSubscription) AsteraRoutes.PLUS_AKTIF else AsteraRoutes.SUCCESS) {
                     popUpTo(AsteraRoutes.BERANDA) { inclusive = false }
                   }
                 }
@@ -418,6 +701,8 @@ internal fun AuthenticatedAppFlow(
               onBackHome = {
                 navController.popBackStack(AsteraRoutes.BERANDA, inclusive = false)
               },
+              limitExceptionUsed = limitExceptionUsed,
+              onManageLimits = { navController.navigate(AsteraRoutes.KELOLA_BATAS) },
             )
           }
         }

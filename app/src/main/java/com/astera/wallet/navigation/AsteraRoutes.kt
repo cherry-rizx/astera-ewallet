@@ -16,4 +16,22 @@ object AsteraRoutes {
   const val CONFIRM = "confirm"
   const val PIN = "pin"
   const val SUCCESS = "success"
+
+  // Asisten Astera & Astera Plus
+  const val PRODUK = "produk"
+  const val ASISTEN = "asisten"
+  const val ASISTEN_FITUR = "asisten_fitur"
+  const val ASISTEN_KUOTA = "asisten_kuota"
+  const val ARUS_KAS = "arus_kas"
+  const val KATEGORI = "kategori"
+  const val TARGET_TABUNGAN = "target_tabungan"
+  const val LAPORAN_EKSPOR = "laporan_ekspor"
+  const val LAPORAN_BANDING = "laporan_banding"
+  const val JATAH_GAJIAN = "jatah_gajian"
+  const val KELOLA_BATAS = "kelola_batas"
+  const val BATAS_TERLEWATI = "batas_terlewati"
+  const val TRANSAKSI_DIBATALKAN = "transaksi_dibatalkan"
+  const val PLUS = "plus"
+  const val PLUS_STATUS = "plus_status"
+  const val PLUS_AKTIF = "plus_aktif"
 }

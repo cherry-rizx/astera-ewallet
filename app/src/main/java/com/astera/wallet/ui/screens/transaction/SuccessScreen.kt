@@ -54,13 +54,18 @@ import com.astera.wallet.util.formatFullTimestamp
 import com.astera.wallet.util.formatRupiah
 import com.astera.wallet.model.DestinationType
 import com.astera.wallet.model.isExternalTransfer
+import com.astera.wallet.model.isSubscription
 import com.astera.wallet.model.isTopUp
+import androidx.compose.ui.text.style.TextAlign
 import com.astera.wallet.util.formatAccountNumber
 
 @Composable
 fun SuccessScreen(
   transaction: TransactionRecord?,
   onBackHome: () -> Unit,
+  /** true jika transaksi ini memakai "Lanjutkan satu kali" di atas batas belanja (C10). */
+  limitExceptionUsed: Boolean = false,
+  onManageLimits: (() -> Unit)? = null,
 ) {
   var showDetailSheet by remember { mutableStateOf(false) }
   val scale = remember { Animatable(0.3f) }
@@ -112,7 +117,13 @@ fun SuccessScreen(
         Spacer(modifier = Modifier.height(22.dp))
 
         Text(
-          text = if (transaction?.isTopUp() == true) "Top Up Berhasil!" else "Transfer Berhasil!",
+          text =
+            when {
+              transaction?.isTopUp() == true -> "Top Up Berhasil!"
+              transaction?.isSubscription() == true -> "Astera Plus Aktif!"
+              limitExceptionUsed -> "Pembayaran Berhasil"
+              else -> "Transfer Berhasil!"
+            },
           style = MaterialTheme.typography.headlineMedium,
           color = Color.White,
         )
@@ -122,6 +133,16 @@ fun SuccessScreen(
           style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
           color = Color.White,
         )
+
+        if (limitExceptionUsed) {
+          Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            text = "Pengecualian berlaku untuk pembayaran ini. Batas belanja tetap aktif.",
+            style = MaterialTheme.typography.bodySmall,
+            color = AsteraTextSecondary,
+            textAlign = TextAlign.Center,
+          )
+        }
 
         Spacer(modifier = Modifier.height(22.dp))
 
@@ -191,6 +212,9 @@ fun SuccessScreen(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        if (limitExceptionUsed && onManageLimits != null) {
+          AsteraOutlinedButton(text = "Kelola batas", onClick = onManageLimits, borderColor = AsteraBrightBlue)
+        }
         AsteraOutlinedButton(
           text = "Lihat Detail",
           onClick = { showDetailSheet = true },

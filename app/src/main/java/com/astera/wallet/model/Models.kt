@@ -93,3 +93,31 @@ data class BankAccount(
   val balance: Long = 0L,
   @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+/** Pemakaian token chat Asisten Astera per bulan (paket Gratis: 8 token). Dokumen `ai_usage/{uid}`. */
+@IgnoreExtraProperties
+data class AiUsage(
+  @DocumentId val id: String = "",
+  val uid: String = "",
+  val monthKey: String = "",
+  val used: Long = 0L,
+)
+
+/** Keanggotaan Astera Plus. Dokumen `memberships/{uid}`; aktif 30 hari sejak [paidAt]. */
+@IgnoreExtraProperties
+data class Membership(
+  @DocumentId val id: String = "",
+  val uid: String = "",
+  val plan: String = "plus",
+  val paidAt: Timestamp? = null,
+  val lastTransactionId: String = "",
+)
+
+/** Batas belanja harian / mingguan yang diatur lewat asisten. Dokumen `spending_limits/{uid}`. */
+@IgnoreExtraProperties
+data class SpendingLimitSettings(
+  @DocumentId val id: String = "",
+  val uid: String = "",
+  val daily: Long? = null,
+  val weekly: Long? = null,
+)
