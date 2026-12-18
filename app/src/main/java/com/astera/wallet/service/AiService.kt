@@ -3,6 +3,7 @@ package com.astera.wallet.service
 import com.astera.wallet.BuildConfig
 import com.astera.wallet.model.ServiceResult
 import com.astera.wallet.util.AiReply
+import com.astera.wallet.util.extractCompletionContent
 import com.astera.wallet.util.parseAiReply
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -79,11 +80,7 @@ class AiService(
               }
             )
           }
-          val content =
-            runCatching {
-                JSONObject(text).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-              }
-              .getOrNull()
+          val content = extractCompletionContent(text)
           if (content.isNullOrBlank()) {
             ServiceResult.Error("Jawaban asisten kosong. Coba lagi.")
           } else {

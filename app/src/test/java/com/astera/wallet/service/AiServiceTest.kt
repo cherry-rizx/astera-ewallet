@@ -94,4 +94,12 @@ class AiServiceTest {
     assertTrue(!unconfigured.isConfigured)
     assertTrue((unconfigured.chat("S", emptyList()) as ServiceResult.Error).message.contains(".env"))
   }
+
+  @Test
+  fun acceptsJsonFollowedByDoneLine() = runBlocking {
+    // Perilaku nyata 9router: JSON lalu "data: [DONE]" pada respons non-stream.
+    responseBody = completion("""{"reply":"Siap.","topic":"cashflow","action":null}""") + "\ndata: [DONE]"
+    val res = AiService(baseUrl = baseUrl, apiKey = "x", model = "m").chat("S", emptyList())
+    assertEquals("Siap.", (res as ServiceResult.Success).data.text)
+  }
 }

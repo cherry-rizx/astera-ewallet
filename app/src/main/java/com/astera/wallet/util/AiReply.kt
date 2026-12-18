@@ -1,6 +1,8 @@
 package com.astera.wallet.util
 
+import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /** Topik jawaban asisten, dipakai untuk menentukan kartu/aksi lanjutan di layar chat. */
 enum class AiTopic(val value: String) {
@@ -90,6 +92,52 @@ fun parseRupiahInput(input: String): Long? {
   return value.takeIf { isValidLimitAmount(it) }
 }
 
+/**
+ * Semua nominal rupiah yang disebut di pesan bebas, mis. "nabung Rp3.000.000" atau "target 3 juta".
+ * Dipakai supaya estimasi (target tabungan) dihitung aplikasi, bukan oleh model.
+ */
+fun extractRupiahAmounts(text: String): List<Long> {
+  val pattern = Regex("""(?i)(?:rp\.?\s*)?(\d[\d.,]*)\s*(juta|jt|ribu|rb|k)?\b""")
+  return pattern.findAll(text)
+    .mapNotNull { m ->
+      val number = m.groupValues[1].trimEnd('.', ',')
+      val unit = m.groupValues[2]
+      val hasRp = m.value.trimStart().lowercase().startsWith("rp")
+      // Angka polos tanpa "Rp" atau satuan (mis. "3 bulan") bukan nominal, kecuali cukup besar.
+      if (!hasRp && unit.isEmpty() && (number.filter(Char::isDigit).toLongOrNull() ?: 0L) < 10_000L) return@mapNotNull null
+      parseRupiahInput(number + unit)
+    }
+    .distinct()
+    .toList()
+}
+
+/**
+ * Isi jawaban dari respons 9router. Menerima JSON biasa (kadang diikuti baris "data: [DONE]"), atau
+ * stream SSE ("data: {...}" per baris) yang potongan `delta.content`-nya digabung.
+ */
+fun extractCompletionContent(body: String): String? {
+  val text = body.trim()
+  if (text.startsWith("{")) {
+    val obj = runCatching { JSONTokener(text).nextValue() as? JSONObject }.getOrNull() ?: return null
+    return obj.optJSONArray("choices")?.contentAt(0, stream = false)
+  }
+  val parts =
+    text.lineSequence()
+      .map { it.trim() }
+      .filter { it.startsWith("data:") }
+      .map { it.removePrefix("data:").trim() }
+      .filter { it.isNotEmpty() && it != "[DONE]" }
+      .mapNotNull { chunk -> runCatching { JSONObject(chunk) }.getOrNull()?.optJSONArray("choices")?.contentAt(0, stream = true) }
+      .toList()
+  return parts.joinToString("").takeIf { it.isNotBlank() }
+}
+
+private fun JSONArray.contentAt(index: Int, stream: Boolean): String? {
+  val choice = optJSONObject(index) ?: return null
+  val node = if (stream) choice.optJSONObject("delta") ?: choice.optJSONObject("message") else choice.optJSONObject("message")
+  return node?.optString("content")?.takeIf { it.isNotEmpty() }
+}
+
 /** System prompt Asisten Astera. Angka hanya boleh diambil dari konteks yang dikirim aplikasi. */
 fun assistantSystemPrompt(context: String, isPlus: Boolean): String =
   """
@@ -98,6 +146,7 @@ fun assistantSystemPrompt(context: String, isPlus: Boolean): String =
 
   Aturan:
   - Pakai HANYA angka dari DATA PENGGUNA di bawah. Jangan menghitung ulang atau mengarang angka lain.
+  - Untuk target tabungan, pakai baris "Estimasi target tabungan" apa adanya. Jika barisnya tidak ada, minta pengguna menyebut nominal targetnya; jangan menghitung sendiri.
   - Topik yang kamu layani: arus kas, kategori pengeluaran, target tabungan, batas belanja harian/mingguan, dan bunga tabungan simulasi (3,65% per tahun, dihitung dari saldo akhir harian).
   - Di luar topik itu, jawab sopan bahwa kamu hanya bisa membantu topik tersebut dan isi topic dengan "other".
   - Jika pengguna minta membatasi pengeluaran dengan nominal jelas, isi action set_limit. Periode "daily" untuk hari ini/harian, "weekly" untuk seminggu/mingguan. Jangan menyatakan batas sudah aktif: pengguna akan mengonfirmasi sendiri.

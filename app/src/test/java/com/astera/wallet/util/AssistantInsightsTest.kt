@@ -81,4 +81,13 @@ class AssistantInsightsTest {
     assertTrue(ctx.contains("pengeluaran Rp 469.000"))
     assertTrue(ctx.contains("Batas belanja: belum ada"))
   }
+
+  @Test
+  fun buildAssistantContext_includesAppComputedSavingsEstimate() {
+    // Saldo 2.450.000, target 3.000.000, uang bersih 120.000/bulan -> kurang 550.000 -> 5 bulan.
+    val ctx = buildAssistantContext("Jaji", 2_450_000L, me, emptyList(), emptyList(), isPlus = false, now = now,
+      savingsTargets = listOf(3_000_000L, 1_000_000L))
+    assertTrue(ctx, ctx.contains("Estimasi target tabungan Rp 3.000.000"))
+    assertTrue(ctx, ctx.contains("Estimasi target tabungan Rp 1.000.000: saldo sekarang sudah mencukupi"))
+  }
 }
