@@ -147,6 +147,8 @@ fun buildAssistantContext(
   limitStatus: List<LimitCheck>,
   isPlus: Boolean,
   now: Date = Date(),
+  /** Nominal target tabungan yang disebut pengguna di pesan terakhir; estimasinya dihitung di sini. */
+  savingsTargets: List<Long> = emptyList(),
 ): String {
   val cash = currentCashflow(currentUserId, transactions, now)
   val cats = categoryTotals(currentUserId, transactions, cash.monthKey)
@@ -167,6 +169,18 @@ fun buildAssistantContext(
     appendLine("Pengeluaran bulan lalu (${longMonthLabel(compare.previous.monthKey)}): " +
       formatRupiah(compare.previous.outgoing))
     appendLine("Rata-rata uang bersih per bulan (3 bulan): ${formatRupiah(net)}")
+    savingsTargets.take(3).forEach { target ->
+      val est = estimateSavingsTarget(target, balance, net)
+      val shortfall = (target - balance).coerceAtLeast(0L)
+      appendLine(
+        "Estimasi target tabungan ${formatRupiah(target)}: " +
+          when (val m = est.monthsNeeded) {
+            0 -> "saldo sekarang sudah mencukupi"
+            null -> "belum tercapai dengan pola sekarang karena uang bersih per bulan tidak positif (kurang ${formatRupiah(shortfall)})"
+            else -> "sekitar $m bulan lagi (kurang ${formatRupiah(shortfall)} dari saldo sekarang)"
+          }
+      )
+    }
     if (limitStatus.isEmpty()) {
       appendLine("Batas belanja: belum ada")
     } else {

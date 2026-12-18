@@ -68,4 +68,29 @@ class AiReplyTest {
     assertNull(parseRupiahInput("lima puluh"))
     assertNull(parseRupiahInput("200 juta"))
   }
+
+  @Test
+  fun extractRupiahAmounts_findsTargetsInFreeText() {
+    assertEquals(listOf(3_000_000L), extractRupiahAmounts("Kalau mau nabung Rp3.000.000, berapa lama?"))
+    assertEquals(listOf(3_000_000L), extractRupiahAmounts("target 3 juta dalam 6 bulan"))
+    assertEquals(listOf(50_000L, 300_000L), extractRupiahAmounts("50rb sehari atau 300 ribu seminggu"))
+    assertEquals(emptyList<Long>(), extractRupiahAmounts("berapa lama 3 bulan lagi?"))
+  }
+
+  @Test
+  fun extractCompletionContent_handlesTrailingDoneAndStreams() {
+    val plain = """{"choices":[{"message":{"role":"assistant","content":"halo"}}]}"""
+    assertEquals("halo", extractCompletionContent(plain))
+    // 9router kadang menambahkan "data: [DONE]" setelah JSON biasa.
+    assertEquals("halo", extractCompletionContent(plain + "\ndata: [DONE]"))
+    val sse = """
+      data: {"choices":[{"delta":{"content":"ha"}}]}
+
+      data: {"choices":[{"delta":{"content":"lo"}}]}
+
+      data: [DONE]
+    """.trimIndent()
+    assertEquals("halo", extractCompletionContent(sse))
+    assertNull(extractCompletionContent("<html>error</html>"))
+  }
 }

@@ -20,6 +20,7 @@ import com.astera.wallet.util.AiTopic
 import com.astera.wallet.util.assistantSystemPrompt
 import com.astera.wallet.util.buildAssistantContext
 import com.astera.wallet.util.currentLimitStatus
+import com.astera.wallet.util.extractRupiahAmounts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +127,7 @@ class AssistantViewModel(
           transactions = transactions,
           limitStatus = currentLimitStatus(currentUserId, transactions, limitsState.value),
           isPlus = currentQuota.isPlus,
+          savingsTargets = extractRupiahAmounts(text),
         )
       val history =
         _messages.value
